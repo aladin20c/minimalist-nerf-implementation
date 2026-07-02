@@ -1,0 +1,368 @@
+{
+  "project": {
+    "name": "original-nerf",
+    "description": "Minimal but robust from-scratch implementation of the original NeRF paper for static scenes captured as videos.",
+    "framework": "PyTorch",
+    "input": "Video",
+    "external_tool": "PYCOLMAP",
+    "output": "Trained NeRF + novel-view renders",
+    "design_principles": [
+      "Follow the original NeRF formulation",
+      "Keep mathematical components explicit",
+      "Prefer functions over classes when no persistent state is needed",
+      "Use classes primarily for PyTorch models and dataset state",
+      "Avoid unnecessary abstractions",
+      "Keep camera and COLMAP handling simple",
+      "Separate preprocessing from training and rendering"
+    ]
+  },
+
+  "architecture": {
+
+    "data": {
+
+      "prepare.py": {
+        "purpose": "Turn the input video into a NeRF-ready dataset.",
+        "contains": [
+          "Video frame extraction",
+          "Frame sampling",
+          "Optional image resizing",
+          "PYCOLMAP execution",
+          "PYCOLMAP result loading",
+          "Camera pose extraction",
+          "Dataset normalization"
+        ],
+        "main_functions": [
+          "extract_frames(video_path, output_dir, frame_step)",
+          "run_colmap(image_dir, colmap_dir)",
+          "load_colmap_data(colmap_dir)",
+          "prepare_dataset(video_path, output_dir, config)"
+        ],
+        "output": {
+          "images": "RGB training images",
+          "poses": "Camera-to-world matrices",
+          "intrinsics": "Camera focal length / principal point",
+          "bounds": "Near/far scene bounds"
+        },
+        "notes": "Keep all preprocessing here. There is no need for separate Video, FrameExtractor, ColmapRunner, ColmapLoader, and PoseProcessor classes."
+      },
+
+      "dataset.py": {
+        "purpose": "Represent the prepared NeRF dataset and provide training rays.",
+        "contains": [
+          "NeRF dataset class",
+          "Image loading",
+          "Camera pose storage",
+          "Intrinsic storage",
+          "Random ray sampling"
+        ],
+        "classes": {
+          "NeRFDataset": {
+            "purpose": "Lightweight container for images, poses, intrinsics, and scene bounds.",
+            "attributes": [
+              "images",
+              "poses",
+              "focal",
+              "height",
+              "width",
+              "near",
+              "far"
+            ],
+            "methods": [
+              "sample_rays(batch_size)"
+            ]
+          }
+        },
+        "notes": "Only one class is needed here because the dataset has persistent state and PyTorch integration."
+      }
+    },
+
+    "camera.py": {
+      "purpose": "All camera mathematics required by NeRF.",
+      "contains": [
+        "Pixel-to-ray conversion",
+        "Camera coordinate conversion",
+        "Camera pose utilities",
+        "Pose normalization"
+      ],
+      "functions": [
+        "get_rays(height, width, focal, c2w)",
+        "get_rays_for_pixels(pixels, height, width, focal, c2w)",
+        "normalize_poses(poses)",
+        "transform_poses(poses, transform)"
+      ],
+      "notes": "No Camera class is necessary. Cameras are simply matrices and parameters. This keeps the implementation close to the equations in the paper."
+    },
+
+    "encoding.py": {
+      "purpose": "Implement the positional encoding used by original NeRF.",
+      "contains": [
+        "Fourier positional encoding"
+      ],
+      "functions": [
+        "positional_encoding(x, num_frequencies, include_input=True)"
+      ],
+      "configuration": {
+        "position_frequencies": 10,
+        "direction_frequencies": 4
+      },
+      "notes": "A standalone function is sufficient. There is no useful state that requires a class."
+    },
+
+    "model.py": {
+      "purpose": "Implement the actual original NeRF neural network.",
+      "contains": [
+        "NeRF MLP",
+        "Spatial branch",
+        "Density prediction",
+        "View-dependent color branch",
+        "Skip connection"
+      ],
+      "classes": {
+        "NeRF": {
+          "purpose": "The complete neural radiance field network.",
+          "architecture": {
+            "input_position": "Positional encoding of 3D position",
+            "position_encoding_frequencies": 10,
+            "hidden_layers": 8,
+            "hidden_width": 256,
+            "activation": "ReLU",
+            "skip_connection": "Concatenate encoded position at layer 5",
+            "density_output": "Scalar sigma",
+            "feature_output": "256-dimensional feature",
+            "direction_input": "Positional encoding of viewing direction",
+            "direction_encoding_frequencies": 4,
+            "view_branch_width": 128,
+            "rgb_output": 3,
+            "rgb_activation": "Sigmoid"
+          },
+          "methods": [
+            "forward(x, d)"
+          ]
+        }
+      },
+      "notes": "One model class is enough. Do not split the MLP into NeRFMLP, ViewDirectionHead, DensityHead, etc. unless implementation complexity actually requires it."
+    },
+
+    "sampling.py": {
+      "purpose": "All ray sampling operations used by NeRF.",
+      "contains": [
+        "Stratified sampling",
+        "Hierarchical importance sampling"
+      ],
+      "functions": [
+        "sample_stratified(rays_o, rays_d, near, far, num_samples, perturb=True)",
+        "sample_pdf(bins, weights, num_samples, deterministic=False)"
+      ],
+      "configuration": {
+        "coarse_samples": 64,
+        "fine_samples": 128
+      },
+      "notes": "Both sampling algorithms are mathematical functions and should remain functions."
+    },
+
+    "render.py": {
+      "purpose": "Implement differentiable volume rendering and the complete NeRF rendering pipeline.",
+      "contains": [
+        "Volume rendering equation",
+        "Alpha computation",
+        "Transmittance",
+        "Rendering weights",
+        "RGB rendering",
+        "Depth rendering",
+        "Coarse-to-fine rendering"
+      ],
+      "functions": [
+        "volume_render(raw, z_vals, rays_d)",
+        "render_rays(rays_o, rays_d, near, far, coarse_model, fine_model, config)",
+        "render_image(pose, height, width, focal, coarse_model, fine_model, config)"
+      ],
+      "volume_rendering": {
+        "alpha": "1 - exp(-sigma * delta)",
+        "transmittance": "Product of previous (1 - alpha)",
+        "weights": "transmittance * alpha",
+        "rgb": "Sum of weights * colors"
+      },
+      "notes": "This should be function-based. Rendering has no persistent state."
+    },
+
+    "train.py": {
+      "purpose": "Main training script and training loop.",
+      "contains": [
+        "Model initialization",
+        "Dataset loading",
+        "Random ray sampling",
+        "Coarse rendering",
+        "Fine rendering",
+        "Loss calculation",
+        "Backpropagation",
+        "Optimizer",
+        "Learning-rate scheduling",
+        "Checkpoint saving",
+        "Periodic validation"
+      ],
+      "main_functions": [
+        "train(dataset, config)",
+        "train_step(dataset, coarse_model, fine_model, optimizer, config)",
+        "save_checkpoint(...)",
+        "load_checkpoint(...)"
+      ],
+      "configuration": {
+        "optimizer": "Adam",
+        "initial_learning_rate": 0.0005,
+        "rays_per_batch": 4096,
+        "iterations": 200000
+      },
+      "notes": "Keep the training loop here rather than introducing Trainer, OptimizerManager, CheckpointManager, ExperimentManager, etc."
+    },
+
+    "infer.py": {
+      "purpose": "Render novel views from a trained NeRF.",
+      "contains": [
+        "Checkpoint loading",
+        "Novel camera pose generation",
+        "Image rendering",
+        "Video rendering"
+      ],
+      "functions": [
+        "load_model(checkpoint_path)",
+        "render_view(pose, model, config)",
+        "render_path(poses, model, config)",
+        "save_video(frames, output_path)"
+      ]
+    },
+
+    "config.py": {
+      "purpose": "Central configuration for the experiment.",
+      "contains": {
+        "Config": {
+          "purpose": "Simple configuration container."
+        }
+      },
+      "parameters": {
+        "position_encoding_frequencies": 10,
+        "direction_encoding_frequencies": 4,
+        "hidden_width": 256,
+        "num_layers": 8,
+        "coarse_samples": 64,
+        "fine_samples": 128,
+        "rays_per_batch": 4096,
+        "learning_rate": 0.0005,
+        "iterations": 200000,
+        "near": null,
+        "far": null,
+        "perturb": true
+      },
+      "notes": "A small configuration object is useful because these parameters appear throughout the pipeline. It should not become a complex configuration framework."
+    },
+
+    "utils.py": {
+      "purpose": "Small generic utilities that do not belong to the NeRF mathematics.",
+      "contains": [
+        "Image loading",
+        "Image saving",
+        "PSNR calculation",
+        "Tensor conversion",
+        "Simple progress/logging helpers"
+      ],
+      "functions": [
+        "load_image(path)",
+        "save_image(image, path)",
+        "mse(pred, target)",
+        "psnr(pred, target)"
+      ],
+      "notes": "Keep this file small. If it becomes large, split it later based on actual need."
+    }
+  },
+
+  "entry_points": {
+
+    "prepare_dataset.py": {
+      "purpose": "Command-line entry point for video preprocessing.",
+      "calls": [
+        "data.prepare.prepare_dataset()"
+      ],
+      "usage": "video -> frames -> COLMAP -> poses/intrinsics -> prepared dataset"
+    },
+
+    "train.py": {
+      "purpose": "Command-line entry point for training.",
+      "calls": [
+        "NeRFDataset",
+        "NeRF",
+        "train()"
+      ]
+    },
+
+    "render.py": {
+      "purpose": "Command-line entry point for novel-view rendering.",
+      "calls": [
+        "load_model()",
+        "render_path()"
+      ]
+    }
+  },
+
+  "final_file_tree": [
+    "nerf/",
+    "├── data/",
+    "│   ├── prepare.py",
+    "│   └── dataset.py",
+    "├── camera.py",
+    "├── encoding.py",
+    "├── model.py",
+    "├── sampling.py",
+    "├── render.py",
+    "├── train.py",
+    "├── infer.py",
+    "├── config.py",
+    "└── utils.py"
+  ],
+
+  "responsibilities": {
+    "data.prepare.py": "Video -> frames -> COLMAP -> camera parameters",
+    "data.dataset.py": "Store dataset and sample training rays",
+    "camera.py": "Pixel -> ray and pose mathematics",
+    "encoding.py": "Position/direction positional encoding",
+    "model.py": "NeRF MLP",
+    "sampling.py": "Coarse and fine ray sampling",
+    "render.py": "Volume rendering and coarse/fine rendering",
+    "train.py": "Optimization loop",
+    "infer.py": "Novel-view rendering",
+    "config.py": "Experiment parameters",
+    "utils.py": "Small generic helpers"
+  },
+
+  "core_data_flow": {
+    "preprocessing": [
+      "video.mp4",
+      "data/prepare.py",
+      "frames/",
+      "PYCOLMAP",
+      "poses + intrinsics",
+      "data/dataset.py"
+    ],
+    "training": [
+      "NeRFDataset.sample_rays()",
+      "camera.get_rays()",
+      "sampling.sample_stratified()",
+      "encoding.positional_encoding()",
+      "model.NeRF",
+      "render.volume_render()",
+      "sampling.sample_pdf()",
+      "model.NeRF",
+      "render.volume_render()",
+      "MSE",
+      "backpropagation"
+    ],
+    "inference": [
+      "camera pose",
+      "camera.get_rays()",
+      "sampling",
+      "model.NeRF",
+      "render.volume_render()",
+      "RGB image",
+      "video"
+    ]
+  }
+}
