@@ -2,4 +2,5 @@ tmp/
 .venv/
 __pycache__/
 .DS_Store
-cache
+cache/
+test/

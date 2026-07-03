@@ -5,15 +5,9 @@
 ```code
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install requirements.txt
 ```
-
-requirements.txt
-```text
-numpy
-opencv-python
-```
-
-
 
 ```text
                     INPUT VIDEO
