@@ -5,7 +5,7 @@ def main():
     output_dir = "./test/test_scene"
 
     print("Running dataset preparation...")
-    data = prepare_dataset(video_path, output_dir, config=None)
+    data = prepare_dataset(video_path, output_dir, 20)
 
     print("\n--- Success! ---")
     print(f"Registered images: {len(data['image_names'])}")

@@ -65,8 +65,10 @@ def load_colmap_data(colmap_dir:str)-> dict:
     for image_id, image in sorted(reconstruction.images.items(), key=lambda x: x[1].name):
         image_names.append(image.name)
 
-        R_w2c = image.cam_from_world.rotation.matrix()
-        t_w2c = image.cam_from_world.translation
+        cam_from_world = image.cam_from_world()
+
+        R_w2c = cam_from_world.rotation.matrix()
+        t_w2c = cam_from_world.translation
 
         R_c2w = R_w2c.T
         t_c2w = -R_c2w @ t_w2c
@@ -74,7 +76,6 @@ def load_colmap_data(colmap_dir:str)-> dict:
         c2w = np.eye(4)
         c2w[:3, :3] = R_c2w
         c2w[:3, 3] = t_c2w
-
 
         # Convert from colmap's OpenCV coordinate system (x right, y down, z forward) to NeRF's OpenGL coordinate system (x right, y up, z backward)
         c2w[:3, 1:3] *= -1
@@ -98,12 +99,12 @@ def load_colmap_data(colmap_dir:str)-> dict:
         "far": float(far)
     }
 
-def prepare_dataset(video_path: str, output_dir: str, config):
+def prepare_dataset(video_path: str, output_dir: str, frame_step):
     """Main entry point for dataset preparation."""
     image_dir = os.path.join(output_dir, "images")
     colmap_dir = os.path.join(output_dir, "colmap")
     
-    extract_frames(video_path, image_dir, frame_step=1)
+    extract_frames(video_path, image_dir, frame_step)
     run_colmap(image_dir, colmap_dir)
     data_dict = load_colmap_data(colmap_dir)
     data_dict["image_dir"] = image_dir        
