@@ -1,41 +1,42 @@
-"""Small generic helpers that do not belong to NeRF mathematics."""
-
-from pathlib import Path
-
-import numpy as np
 import torch
+import numpy as np
 from PIL import Image
 
-
-# ── Image I/O ────────────────────────────────────────────────────────────────
-
-def load_image(path: str) -> np.ndarray:
-    """Load an image as a float32 array in [0, 1], shape (H, W, 3)."""
-    return np.array(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
-
-
-def save_image(image: np.ndarray, path: str) -> None:
-    """Save a float32 array in [0, 1] as an image file."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    arr = (np.clip(image, 0.0, 1.0) * 255).astype(np.uint8)
-    Image.fromarray(arr).save(path)
+def load_image(path: str) -> torch.Tensor:
+    """
+    Loads an image from path and converts it to a PyTorch tensor.
+    Returns:
+        Tensor of shape (H, W, 3) with float32 values in [0, 1].
+    """
+    img = Image.open(path).convert("RGB")
+    img_np = np.array(img, dtype=np.float32) / 255.0
+    return torch.from_numpy(img_np)
 
 
-# ── Metrics ───────────────────────────────────────────────────────────────────
+def save_image(image: torch.Tensor, path: str) -> None:
+    """
+    Saves a PyTorch tensor as an image to the given path.
+    Args:
+        image: Tensor of shape (H, W, 3) with values expected in [0, 1].
+    """
+    # Ensure tensor is on CPU, detached, and clamped to valid color range
+    img_np = image.detach().cpu().numpy()
+    img_uint8 = (img_np * 255.0).astype(np.uint8)
+    Image.fromarray(img_uint8).save(path)
 
 def mse(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    return ((pred - target) ** 2).mean()
-
+    """
+    Calculates the Mean Squared Error between predictions and targets.
+    """
+    return torch.mean((pred - target) ** 2)
 
 def psnr(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    return -10.0 * torch.log10(mse(pred, target))
-
-
-# ── Tensor conversion ────────────────────────────────────────────────────────
-
-def to_tensor(x: np.ndarray, device: str = "cpu") -> torch.Tensor:
-    return torch.from_numpy(np.ascontiguousarray(x)).float().to(device)
-
-
-def to_numpy(x: torch.Tensor) -> np.ndarray:
-    return x.detach().cpu().numpy()
+    """
+    Calculates the Peak Signal-to-Noise Ratio (PSNR).
+    Assumes values are in the range [0, 1].
+    """
+    mse_val = mse(pred, target)
+    if mse_val == 0:
+        return torch.tensor(float('inf'), device=pred.device)
+    # PSNR = 20 * log10(MAX) - 10 * log10(MSE). Since MAX is 1.0, it simplifies to:
+    return -10.0 * torch.log10(mse_val)

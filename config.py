@@ -1,13 +1,12 @@
 from dataclasses import dataclass
 from typing import Optional
 
-
 @dataclass
 class Config:
 
     # Preprocessing
     frame_step: int = 5
-    image_max_size = 512
+    image_max_size: int = 512
     image_size: Optional[int] = None
 
     # Positional encoding
@@ -19,6 +18,7 @@ class Config:
     num_layers: int = 8
 
     # Ray sampling
+    coarse_samples: int = 64  # Added back: needed for the coarse network pass
     fine_samples: int = 128
     perturb: bool = True
 
@@ -37,10 +37,8 @@ class Config:
     near: Optional[float] = None
     far: Optional[float] = None
 
-    
-
     # Rendering
-    render_chunk: int = 1024# rays per forward pass during inference
-
+    render_chunk: int = 1024  # rays per forward pass during inference
+    
     # Device
     device: str = "cuda"

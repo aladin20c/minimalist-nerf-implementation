@@ -1,111 +1,198 @@
 import os
 import cv2
+import json
 import numpy as np
 import pycolmap
+from pathlib import Path
+from config import Config
 
-
-def extract_frames(video_path:str,output_dir:str,frame_step:int = 1):
-    """Extract frames from a video at a given step interval"""
-    os.makedirs(output_dir,exist_ok=True)
+def extract_frames(video_path: str, output_dir: Path, config: Config) -> Path:
+    """
+    Extracts frames from a video, optionally resizes them, and saves them.
+    Returns the path to the directory containing the images.
+    """
+    images_dir = output_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    
     cap = cv2.VideoCapture(video_path)
-
-    frame_index = 0
-    saved_index = 0
-
-    while cap.isOpened():
-        success, frame = cap.read()
-        if not success : 
+    if not cap.isOpened():
+        raise ValueError(f"[prepare][extract_frames] Could not open video: {video_path}")
+        
+    frame_idx = 0
+    saved_idx = 0
+    
+    print(f"[prepare][extract_frames] Extracting frames ...")
+    while True:
+        ret, frame = cap.read()
+        if not ret:
             break
-
-        if frame_index % frame_step == 0 : 
-            out_path = os.path.join(output_dir, f"frame_{saved_index:04d}.png")
-            cv2.imwrite(out_path,frame)
-            saved_index += 1
-
-        frame_index += 1
-
+            
+        if frame_idx % config.frame_step == 0:
+            h, w = frame.shape[:2]
+            
+            # Compute new dimensions if max_size is set
+            if config.image_max_size and max(h, w) > config.image_max_size:
+                scale = config.image_max_size / max(h, w)
+                new_w, new_h = int(w * scale), int(h * scale)
+                frame = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            
+            # Save image
+            img_path = images_dir / f"{saved_idx:04d}.jpg"
+            cv2.imwrite(str(img_path), frame)
+            saved_idx += 1
+            
+        frame_idx += 1
+        
     cap.release()
+    print(f"[prepare][extract_frames] Extracted {saved_idx} frames.")
+    return images_dir
 
-def run_colmap(image_dir:str, colmap_dir:str):
-    """Runs pycolmap pipeline on the extracted frames from the video"""
-    os.makedirs(colmap_dir,exist_ok=True)
-    database_path = os.path.join(colmap_dir,"database.db")
-    if os.path.exists(database_path) : os.remove(database_path)
-
-    print("[prepare.py][run_colmap]Extracting features...")
-    pycolmap.extract_features(database_path=database_path,image_path=image_dir)
-
-    print("[prepare.py][run_colmap]Matching features...")
+def run_colmap(image_dir: Path, colmap_dir: Path):
+    """
+    Runs PYCOLMAP to extract features, match them, and build a 3D reconstruction.
+    """
+    colmap_dir.mkdir(parents=True, exist_ok=True)
+    database_path = colmap_dir / "database.db"
+    
+    if database_path.exists():
+        database_path.unlink()
+        
+    print("[prepare][run_colmap] Running COLMAP feature extraction...")
+    pycolmap.extract_features(database_path, image_dir)
+    
+    print("[prepare][run_colmap] Running COLMAP exhaustive matching...")
     pycolmap.match_exhaustive(database_path)
+    
+    print("[prepare][run_colmap] Running COLMAP incremental mapping...")
+    maps = pycolmap.incremental_mapping(database_path, image_dir, colmap_dir)
+    
+    if not maps:
+        raise RuntimeError("[prepare][run_colmap] COLMAP failed to reconstruct any models.")
+        
+    # The first map is usually the largest/best one
+    reconstruction = maps[0]
+    sparse_dir = colmap_dir / "sparse" / "0"
+    sparse_dir.mkdir(parents=True, exist_ok=True)
+    reconstruction.write(sparse_dir)
+    print(f"[prepare][run_colmap] COLMAP reconstruction saved to {sparse_dir}")
+    
+    return sparse_dir
 
-    print("[prepare.py][run_colmap]Running incremental mapping...")
-    maps = pycolmap.incremental_mapping(database_path=database_path,image_path=image_dir,output_path=colmap_dir)
-    if not maps : raise RuntimeError("[prepare.py][run_colmap] Ecxtracting scene failed")
-
-    # Save the best reconstruction
-    maps[0].write(colmap_dir)
-    print("[prepare.py][run_colmap]Results saved.")
-
-def load_colmap_data(colmap_dir:str)-> dict:
-    """ Load Poses, intrinstics, and bounds from the colmap output """
-    reconstruction = pycolmap.Reconstruction(colmap_dir)
-
-    #All images shared the same camera !!!!
-    camera_id = list(reconstruction.cameras.keys())[0]
-    camera = reconstruction.cameras[camera_id]
-
-    #Simple pinhole parameters [focal_length, cx, cy]
-    focal = float(camera.params[0])
-    width = camera.width
-    height = camera.height
-
-    image_names = []
+def load_colmap_data(sparse_dir: Path):
+    """
+    Loads the COLMAP reconstruction, extracts intrinsics, and converts
+    World-to-Camera poses to NeRF-compatible Camera-to-World poses.
+    """
+    reconstruction = pycolmap.Reconstruction(sparse_dir)
+    
     poses = []
-
-    for image_id, image in sorted(reconstruction.images.items(), key=lambda x: x[1].name):
-        image_names.append(image.name)
-
-        cam_from_world = image.cam_from_world()
-
-        R_w2c = cam_from_world.rotation.matrix()
-        t_w2c = cam_from_world.translation
-
-        R_c2w = R_w2c.T
-        t_c2w = -R_c2w @ t_w2c
-
-        c2w = np.eye(4)
-        c2w[:3, :3] = R_c2w
-        c2w[:3, 3] = t_c2w
-
-        # Convert from colmap's OpenCV coordinate system (x right, y down, z forward) to NeRF's OpenGL coordinate system (x right, y up, z backward)
-        c2w[:3, 1:3] *= -1
-
+    image_names = []
+    
+    # Sort images by their names to maintain frame sequence order
+    valid_images = sorted(reconstruction.images.values(), key=lambda img: img.name)
+    
+    for img in valid_images:
+        # Extract COLMAP World-to-Camera Matrix
+        # COLMAP stores rotation matrix and translation vector for W2C
+        R_w2c = img.rotation_matrix()
+        t_w2c = img.tvec
+        
+        w2c = np.eye(4)
+        w2c[:3, :3] = R_w2c
+        w2c[:3, 3] = t_w2c
+        
+        # Invert to get Camera-to-World (C2W) Matrix
+        c2w = np.linalg.inv(w2c)
+        
+        # Coordinate System Conversion
+        # COLMAP: X right, Y down, Z forward
+        # NeRF(OpenGL): X right, Y up, Z back
+        # We multiply the Y and Z columns of the rotation matrix by -1
+        c2w[0:3, 1:3] *= -1.0
+        
         poses.append(c2w)
-
-    poses = np.stack(poses, axis=0)
-
-    # Near/far bounds can be estimated from the sparse point cloud
-    points3d = np.array([p.xyz for p in reconstruction.points3D.values()])
-    near = np.percentile(np.linalg.norm(points3d, axis=1), 5)  # 5th percentile distance
-    far = np.percentile(np.linalg.norm(points3d, axis=1), 95)  # 95th percentile distance
+        image_names.append(img.name)
+        
+    poses = np.stack(poses, axis=0) # Shape: (N, 4, 4)
     
-    return {
-        "image_names": image_names,
-        "poses": poses,
-        "focal": focal,
-        "height": height,
-        "width": width,
-        "near": float(near),
-        "far": float(far)
+    # Extract Camera Intrinsics (a single camera was used for the video)
+    camera_id = valid_images[0].camera_id
+    camera = reconstruction.cameras[camera_id]
+    
+    # COLMAP camera params depend on the camera model. For PINHOLE/SIMPLE_PINHOLE:
+    if camera.model_name in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL"):
+        focal_length = camera.params[0]
+        cx, cy = camera.params[1], camera.params[2]
+    elif camera.model_name in ("PINHOLE", "OPENCV"):
+        fx, fy = camera.params[0], camera.params[1]
+        focal_length = (fx + fy) / 2.0  # Average for simplified NeRF math
+        cx, cy = camera.params[2], camera.params[3]
+    else:
+        raise ValueError(f"[prepare][load_colmap_data] Unsupported COLMAP camera model: {camera.model_name}")
+        
+    intrinsics = {
+        "focal": float(focal_length),
+        "cx": float(cx),
+        "cy": float(cy),
+        "width": int(camera.width),
+        "height": int(camera.height)
     }
-
-def prepare_dataset(video_path: str, output_dir: str, frame_step):
-    """Main entry point for dataset preparation."""
-    image_dir = os.path.join(output_dir, "images")
-    colmap_dir = os.path.join(output_dir, "colmap")
     
-    extract_frames(video_path, image_dir, frame_step)
-    run_colmap(image_dir, colmap_dir)
-    data_dict = load_colmap_data(colmap_dir)
-    data_dict["image_dir"] = image_dir        
-    return data_dict
+    # Extract Near/Far Bounds using reconstructed 3D points
+    points3d = np.array([p.xyz for p in reconstruction.points3D.values()])
+    
+    # Filter extreme outliers using percentiles
+    near = np.percentile(np.linalg.norm(points3d, axis=1), 0.1)
+    far = np.percentile(np.linalg.norm(points3d, axis=1), 99.9)
+    
+    bounds = {"near": float(near), "far": float(far)}
+    
+    return image_names, poses, intrinsics, bounds
+
+def prepare_dataset(video_path: str, output_dir: str, config: Config):
+    """
+    Main orchestration function.
+    Turns video -> frames -> COLMAP -> normalized poses -> serialized NeRF dataset.
+    """
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    
+    # Extract Frames
+    images_dir = extract_frames(video_path, out_path, config)
+    
+    # Run COLMAP
+    colmap_dir = out_path / "colmap"
+    sparse_dir = run_colmap(images_dir, colmap_dir)
+    
+    # Load & Convert Data
+    print("[prepare][load_colmap_data] Extracting poses and converting coordinate systems...")
+    image_names, poses, intrinsics, bounds = load_colmap_data(sparse_dir)
+    
+    # Dataset Normalization (Centering and Scaling)
+    # Move the center of the scene to the origin
+    center = poses[:, :3, 3].mean(axis=0)
+    poses[:, :3, 3] -= center
+    
+    # Scale poses so all cameras lie within a unit sphere
+    max_radius = np.max(np.linalg.norm(poses[:, :3, 3], axis=1))
+    poses[:, :3, 3] /= max_radius
+    bounds["near"] /= max_radius
+    bounds["far"] /= max_radius
+    
+    # Save Everything
+    print("[prepare][load_colmap_data] Saving processed dataset parameters...")
+    
+    # Save the poses as a NumPy array for fast loading
+    np.save(out_path / "poses.npy", poses)
+    
+    # Save a JSON manifest mapping images to metadata
+    manifest = {
+        "intrinsics": intrinsics,
+        "bounds": bounds,
+        "image_names": image_names
+    }
+    
+    with open(out_path / "transforms.json", "w") as f:
+        json.dump(manifest, f, indent=4)
+        
+    print(f"[prepare][load_colmap_data] Preprocessing complete. Data saved to {out_path}")
