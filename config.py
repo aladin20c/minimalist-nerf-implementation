@@ -7,7 +7,6 @@ class Config:
     # Preprocessing
     frame_step: int = 5
     image_max_size: int = 512
-    image_size: Optional[int] = None
 
     # Positional encoding
     position_encoding_frequencies: int = 10
