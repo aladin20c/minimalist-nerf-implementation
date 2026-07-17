@@ -94,8 +94,8 @@ def load_colmap_data(sparse_dir: Path):
     for img in valid_images:
         # Extract COLMAP World-to-Camera Matrix
         # COLMAP stores rotation matrix and translation vector for W2C
-        R_w2c = img.rotation_matrix()
-        t_w2c = img.tvec
+        R_w2c = img.cam_from_world().rotation.matrix()
+        t_w2c = img.cam_from_world().translation
         
         w2c = np.eye(4)
         w2c[:3, :3] = R_w2c
@@ -120,12 +120,12 @@ def load_colmap_data(sparse_dir: Path):
     camera = reconstruction.cameras[camera_id]
     
     # COLMAP camera params depend on the camera model. For PINHOLE/SIMPLE_PINHOLE:
-    if camera.model_name in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL"):
-        focal_length = camera.params[0]
-        cx, cy = camera.params[1], camera.params[2]
-    elif camera.model_name in ("PINHOLE", "OPENCV"):
+    if camera.model.name in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL"):
+        focal_length = camera.focal_length
+        cx, cy = camera.principal_point_x, camera.principal_point_y
+    elif camera.model.name in ("PINHOLE", "OPENCV"):
         fx, fy = camera.params[0], camera.params[1]
-        focal_length = (fx + fy) / 2.0  # Average for simplified NeRF math
+        focal_length = (fx + fy) / 2.0
         cx, cy = camera.params[2], camera.params[3]
     else:
         raise ValueError(f"[prepare][load_colmap_data] Unsupported COLMAP camera model: {camera.model_name}")
