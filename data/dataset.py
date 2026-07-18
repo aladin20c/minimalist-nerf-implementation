@@ -39,7 +39,7 @@ class NeRFDataset:
         self.poses = torch.from_numpy(poses_np).float().to(device)
         
         # Load images
-        print(f"Loading {len(image_names)} images...")
+        print(f"[NeRFDataset] Loading {len(image_names)} images...")
         images = []
         for img_name in image_names:
             img_path = self.data_dir / "images" / img_name
@@ -49,7 +49,7 @@ class NeRFDataset:
         self.images = torch.stack(images, dim=0)  # Shape: (N, H, W, 3)
         
         # Precompute and flatten all rays for fast training sampling
-        print("Precomputing rays for all dataset images...")
+        print("[NeRFDataset] Precomputing rays for all dataset images...")
         rays_o_list = []
         rays_d_list = []
         

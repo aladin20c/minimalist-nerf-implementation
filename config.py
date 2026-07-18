@@ -40,4 +40,4 @@ class Config:
     render_chunk: int = 1024  # rays per forward pass during inference
     
     # Device
-    device: str = "cuda"
+    device: str = "mps"

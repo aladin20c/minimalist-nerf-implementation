@@ -78,7 +78,7 @@ def render_rays(
     # COARSE NETWORK PASS
     # ==========================
     z_vals_coarse = sample_stratified(rays_o, rays_d, near, far, config.coarse_samples, perturb=is_train)
-    pts_coarse = rays_o[..., None, :] + rays_d[..., None, :] * z_vals_coarse[..., None, :]
+    pts_coarse = rays_o.unsqueeze(1) + rays_d.unsqueeze(1) * z_vals_coarse.unsqueeze(2)
     
     flat_pts_coarse = pts_coarse.reshape(-1, 3)
     flat_dirs_coarse = view_dirs[:, None, :].expand(pts_coarse.shape).reshape(-1, 3)
@@ -110,7 +110,7 @@ def render_rays(
         
         # Combine and sort all samples along the ray
         z_vals_combined, _ = torch.sort(torch.cat([z_vals_coarse, z_vals_fine], dim=-1), dim=-1)
-        pts_combined = rays_o[..., None, :] + rays_d[..., None, :] * z_vals_combined[..., None, :]
+        pts_combined = rays_o.unsqueeze(1) + rays_d.unsqueeze(1) * z_vals_combined.unsqueeze(2)
         
         flat_pts_combined = pts_combined.reshape(-1, 3)
         flat_dirs_combined = view_dirs[:, None, :].expand(pts_combined.shape).reshape(-1, 3)

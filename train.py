@@ -28,13 +28,13 @@ def load_checkpoint(path: str, coarse: NeRF, fine: NeRF, optimizer: torch.optim.
 def train_step(dataset: NeRFDataset, coarse_model: NeRF, fine_model: NeRF, optimizer: torch.optim.Optimizer, config: Config):
     optimizer.zero_grad()
     
-    # 1. Sample random rays from the entire dataset
+    # Sample random rays from the entire dataset
     rays_o, rays_d, target_rgb = dataset.sample_rays(config.rays_per_batch)
     
-    # 2. Render rays
+    # Render rays
     ret = render_rays(rays_o, rays_d, dataset.near, dataset.far, coarse_model, fine_model, config, is_train=True)
     
-    # 3. Compute loss (Original NeRF trains coarse and fine models simultaneously)
+    # Compute loss (Original NeRF trains coarse and fine models simultaneously)
     loss_coarse = mse(ret['rgb_coarse'], target_rgb)
     loss_fine = mse(ret['rgb_fine'], target_rgb)
     loss = loss_coarse + loss_fine
@@ -57,13 +57,13 @@ def train(dataset: NeRFDataset, config: Config):
     optimizer = torch.optim.Adam(params, lr=config.learning_rate)
     
     start_step = 0
-    # Optional: Resume from checkpoint
+    # Resume from checkpoint
     ckpt_path = Path(config.checkpoint_dir) / "latest.pt"
     if ckpt_path.exists():
         start_step = load_checkpoint(str(ckpt_path), coarse_model, fine_model, optimizer)
         print(f"Resumed from step {start_step}")
 
-    print("Starting training...")
+    print("[train] Starting training...")
     for step in range(start_step, config.iterations + 1):
         # Explicit Exponential Learning Rate Decay
         decay_rate = 0.1
@@ -76,11 +76,11 @@ def train(dataset: NeRFDataset, config: Config):
         
         # Logging
         if step % config.log_every == 0:
-            print(f"Step {step:06d} | Loss: {loss:.5f} | PSNR: {current_psnr:.2f} | LR: {new_lr:.6f}")
+            print(f"[train] Step {step:06d} | Loss: {loss:.5f} | PSNR: {current_psnr:.2f} | LR: {new_lr:.6f}")
             
         # Validation
         if step % config.validate_every == 0 and step > 0:
-            print(f"Validating at step {step}...")
+            print(f"[train] Validating at step {step}...")
             coarse_model.eval()
             fine_model.eval()
             
@@ -102,7 +102,7 @@ def train(dataset: NeRFDataset, config: Config):
             save_checkpoint(Path(config.checkpoint_dir) / f"step_{step:06d}.pt", step, coarse_model, fine_model, optimizer, config)
             save_checkpoint(ckpt_path, step, coarse_model, fine_model, optimizer, config) # overwrite latest
             
-    print("Training complete!")
+    print("[train] Training complete!")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train a NeRF model")

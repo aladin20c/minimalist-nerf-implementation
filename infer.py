@@ -48,19 +48,19 @@ def render_view(pose: torch.Tensor, coarse_model: NeRF, fine_model: Optional[NeR
 def render_path(poses: torch.Tensor, coarse_model: NeRF, fine_model: Optional[NeRF], config: Config, intrinsics: dict, bounds: dict, device: str) -> List[np.ndarray]:
     """Renders a sequence of novel camera poses into a list of frames."""
     frames = []
-    print(f"Rendering {len(poses)} frames...")
+    print(f"[infer] Rendering {len(poses)} frames...")
     
     for i, pose in enumerate(poses):
         frame = render_view(pose, coarse_model, fine_model, config, intrinsics, bounds, device)
         frames.append(frame)
-        print(f"Rendered frame {i+1}/{len(poses)}")
+        print(f"[infer] Rendered frame {i+1}/{len(poses)}")
         
     return frames
 
 def save_video(frames: List[np.ndarray], output_path: str, fps: int = 30):
     """Saves a list of RGB frames as an MP4 video."""
     if not frames:
-        print("No frames to save.")
+        print("[infer] No frames to save.")
         return
         
     h, w, _ = frames[0].shape
@@ -74,7 +74,7 @@ def save_video(frames: List[np.ndarray], output_path: str, fps: int = 30):
         out.write(frame_bgr)
         
     out.release()
-    print(f"Video saved to {output_path}")
+    print(f"[infer] Video saved to {output_path}")
 
 def generate_novel_poses(dataset_poses: np.ndarray, num_frames: int = 60) -> torch.Tensor:
     """
