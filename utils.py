@@ -2,6 +2,15 @@ import torch
 import numpy as np
 from PIL import Image
 
+def get_optimal_device() -> str:
+    """Return available device: cuda > mps > cpu."""
+    if torch.cuda.is_available():
+        return "cuda"
+    elif torch.backends.mps.is_available():
+        return "mps"
+    else:
+        return "cpu"
+
 def load_image(path: str) -> torch.Tensor:
     """
     Loads an image from path and converts it to a PyTorch tensor.
